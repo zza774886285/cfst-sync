@@ -17,6 +17,9 @@ from app.config_store import (
 )
 
 
+DEFAULT_ATOM_MAX_IPS_PER_RULE = 1
+
+
 class WbApiError(RuntimeError):
     def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
@@ -179,9 +182,29 @@ class WbClient:
         self.api_timeout = max(5, int(cfg.get("api_timeout", 15)))
         self.dedup_existing = bool(cfg.get("dedup_existing", True))
         self.rollback_on_error = bool(cfg.get("rollback_on_error", True))
+        self.max_ips_per_rule = self._resolve_max_ips_per_rule(cfg)
         self._session_cookie: str = ""
         if not self.url:
             raise WbApiError("WB_URL 未配置")
+
+    def _resolve_max_ips_per_rule(self, cfg: dict[str, Any]) -> int:
+        """How many IPs one rewrite line may hold.
+
+        atom's rewrite table is hosts-like: exactly 2 whitespace fields per line
+        (`full:<domain> <single ip|domain>`) and the last line for a domain wins,
+        so a comma-separated IP list is rejected with
+        `invalid domain name syntax: <ip,ip,...>`. WispBoo accepts multi-IP.
+        Override with `max_ips_per_rule` when the target becomes capable.
+        """
+        raw = cfg.get("max_ips_per_rule")
+        if raw not in (None, ""):
+            try:
+                return max(1, min(MAX_WB_MULTI_IPS, int(raw)))
+            except (TypeError, ValueError):
+                return MAX_WB_MULTI_IPS
+        if self.api_prefix.rstrip("/").endswith("/atom"):
+            return DEFAULT_ATOM_MAX_IPS_PER_RULE
+        return MAX_WB_MULTI_IPS
 
     def _login_cookie(self) -> str:
         if not self.username or not self.password:
@@ -300,6 +323,16 @@ class WbClient:
         norm_ips = normalize_ips(ips)
         if not norm_ips:
             raise WbApiError("没有可写入的有效 IP")
+
+        # IP list arrives sorted by measured speed (fastest first).
+        if len(norm_ips) > self.max_ips_per_rule:
+            dropped = norm_ips[self.max_ips_per_rule:]
+            norm_ips = norm_ips[: self.max_ips_per_rule]
+            log_cb(
+                "WARN",
+                f"[WB] 目标网关一条重写规则只接受 {self.max_ips_per_rule} 个 IP，"
+                f"已只写入最快的 {','.join(norm_ips)}；丢弃（atom 重写同域名后写覆盖先写，多写无冗余效果）：{','.join(dropped)}",
+            )
 
         existing = self.get_rewrite()
         merged = merge_rewrite_entries(

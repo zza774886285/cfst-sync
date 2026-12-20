@@ -1,5 +1,10 @@
 # Changelog
 
+## [v2.0.2-fork.2] - 2026-12-20
+### Fixed
+- atom 目标写入 `400 重写规则无效: invalid domain name syntax: <ip,ip,...>`：atom 的重写表是 hosts 语义，每行只能 2 个字段、目标是**单个 IP**（逗号列表会被当作域名解析而报错），同域名多行也只会「后写覆盖先写」。现对 `/api/v1/atom` 前缀自动只写入测速最快的 1 个 IP，并在日志里说明被丢弃的 IP；`wispboo` 前缀仍按多 IP（上限 16）写入。
+- 新增 `targets.wb.max_ips_per_rule` 可选覆盖（不写入默认配置，缺省按前缀自动判断）。
+
 ## [v2.0.1-fork.1] - 2026-12-20
 ### Added
 - WB 目标的 API 前缀可配置（`targets.wb.api_prefix` / 环境变量 `WB_API_PREFIX`）：支持 `atom`、`wispboo` 两个预设名或任意显式路径，默认 `/api/v1/atom`；WebUI 的 WB 卡片新增「API 前缀」输入框。

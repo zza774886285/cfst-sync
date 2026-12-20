@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from app.cfst_runner import parse_result_csv
 from app.config_store import (
+    MAX_WB_MULTI_IPS,
     Store,
     clean_domains,
     normalize_api_prefix,
@@ -152,6 +153,55 @@ class TestWbMergeRules(unittest.TestCase):
         too_many = [f"198.51.100.{i}" for i in range(1, 18)]
         with self.assertRaises(WbApiError):
             merge_rewrite_entries(existing, ["cdn.example.com"], too_many)
+
+
+class TestWbAtomSingleIp(unittest.TestCase):
+    def test_atom_prefix_limits_one_ip_per_rule_wispboo_keeps_multi(self) -> None:
+        atom = WbClient({"url": "http://127.0.0.1:1", "api_prefix": "atom", "auth_mode": "none"})
+        self.assertEqual(atom.max_ips_per_rule, 1)
+        multi = WbClient({"url": "http://127.0.0.1:1", "api_prefix": "wispboo", "auth_mode": "none"})
+        self.assertEqual(multi.max_ips_per_rule, MAX_WB_MULTI_IPS)
+        forced = WbClient(
+            {
+                "url": "http://127.0.0.1:1",
+                "api_prefix": "atom",
+                "auth_mode": "none",
+                "max_ips_per_rule": 2,
+            }
+        )
+        self.assertEqual(forced.max_ips_per_rule, 2)
+
+    def test_atom_sync_writes_fastest_ip_only(self) -> None:
+        client = WbClient({"url": "http://127.0.0.1:1", "api_prefix": "atom", "auth_mode": "none"})
+        state: dict[str, list[str]] = {"entries": ["domain:lan.example.test 192.168.1.5"]}
+        client.get_rewrite = lambda: list(state["entries"])  # type: ignore[assignment]
+
+        def fake_put(entries: list[str]) -> list[str]:
+            state["entries"] = list(entries)
+            return list(entries)
+
+        client.put_rewrite = fake_put  # type: ignore[assignment]
+        logs: list[tuple[str, str]] = []
+        res = client.sync(
+            ["cdn.example.com"],
+            ["198.51.100.1", "198.51.100.2", "198.51.100.3"],
+            lambda level, msg: logs.append((level, msg)),
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(
+            state["entries"],
+            ["domain:lan.example.test 192.168.1.5", "full:cdn.example.com 198.51.100.1"],
+        )
+        self.assertTrue(any(level == "WARN" and "只写入最快" in msg for level, msg in logs))
+
+    def test_replaces_legacy_multi_ip_entry_with_single_ip(self) -> None:
+        res = merge_rewrite_entries(
+            ["full:cdn.example.com 198.51.100.1,198.51.100.2,198.51.100.3"],
+            ["cdn.example.com"],
+            ["198.51.100.9"],
+        )
+        self.assertTrue(res["changed"])
+        self.assertEqual(res["entries"], ["full:cdn.example.com 198.51.100.9"])
 
 
 class TestWbApiPrefix(unittest.TestCase):
