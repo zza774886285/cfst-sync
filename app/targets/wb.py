@@ -1,4 +1,4 @@
-"""WispBoo (WB) /api/v1/wispboo/rewrite target adapter with strict rule protection."""
+"""WB target adapter (atom / WispBoo rewrite API) with strict rule protection."""
 
 from __future__ import annotations
 
@@ -9,7 +9,12 @@ from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from app.config_store import MAX_WB_MULTI_IPS, normalize_domain, url_origin_key
+from app.config_store import (
+    MAX_WB_MULTI_IPS,
+    normalize_api_prefix,
+    normalize_domain,
+    url_origin_key,
+)
 
 
 class WbApiError(RuntimeError):
@@ -163,6 +168,10 @@ def inspect_entries(entries: list[str], target_domains: list[str]) -> dict[str, 
 class WbClient:
     def __init__(self, cfg: dict[str, Any]) -> None:
         self.url = str(cfg.get("url", "")).strip().rstrip("/")
+        try:
+            self.api_prefix = normalize_api_prefix(cfg.get("api_prefix"))
+        except ValueError as exc:
+            raise WbApiError(str(exc)) from exc
         self.auth_mode = str(cfg.get("auth_mode", "bearer")).strip().lower()
         self.bearer_key = str(cfg.get("bearer_key", "")).strip()
         self.username = str(cfg.get("username", "")).strip()
@@ -179,7 +188,7 @@ class WbClient:
             raise WbApiError("WispBoo 账号密码模式未填写用户名或密码")
         data = json.dumps({"username": self.username, "password": self.password}).encode("utf-8")
         req = Request(
-            f"{self.url}/api/v1/wispboo/auth/login",
+            f"{self.url}{self.api_prefix}/auth/login",
             data=data,
             headers={
                 "Accept": "application/json",
@@ -199,11 +208,11 @@ class WbClient:
                 raise WbApiError("WispBoo 登录成功但未返回 atom_session Cookie")
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:400]
-            raise WbApiError(f"POST /api/v1/wispboo/auth/login: HTTP {exc.code}: {detail}", exc.code) from exc
+            raise WbApiError(f"POST {self.api_prefix}/auth/login: HTTP {exc.code}: {detail}", exc.code) from exc
         except URLError as exc:
-            raise WbApiError(f"POST /api/v1/wispboo/auth/login: {exc.reason}") from exc
+            raise WbApiError(f"POST {self.api_prefix}/auth/login: {exc.reason}") from exc
         except TimeoutError as exc:
-            raise WbApiError("POST /api/v1/wispboo/auth/login: timeout") from exc
+            raise WbApiError(f"POST {self.api_prefix}/auth/login: timeout") from exc
 
     def _build_headers(self, has_body: bool) -> dict[str, str]:
         headers = {
@@ -248,14 +257,14 @@ class WbClient:
             raise WbApiError(f"{method} {path}: invalid JSON response") from exc
 
     def get_rewrite(self) -> list[str]:
-        res = self.request("GET", "/api/v1/wispboo/rewrite")
+        res = self.request("GET", f"{self.api_prefix}/rewrite")
         entries = res.get("entries")
         if not isinstance(entries, list):
-            raise WbApiError("WispBoo /rewrite 响应缺少 entries 数组")
+            raise WbApiError("WB /rewrite 响应缺少 entries 数组")
         return [str(x) for x in entries]
 
     def put_rewrite(self, entries: list[str]) -> list[str]:
-        res = self.request("PUT", "/api/v1/wispboo/rewrite", {"entries": entries})
+        res = self.request("PUT", f"{self.api_prefix}/rewrite", {"entries": entries})
         stored = res.get("entries")
         if isinstance(stored, list):
             return [str(x) for x in stored]
@@ -364,7 +373,7 @@ class WbClient:
             changed_total = merged["updated_count"] + merged["added_count"] + merged["deduped_count"]
             log_cb(
                 "OK",
-                f"[WB] PUT /api/v1/wispboo/rewrite 原子热生效完成（自动清空全局 DNS 缓存，保留 {protected_count} 条原规则）",
+                f"[WB] PUT {self.api_prefix}/rewrite 原子热生效完成（自动清空全局 DNS 缓存，保留 {protected_count} 条原规则）",
             )
             return {
                 "ok": True,

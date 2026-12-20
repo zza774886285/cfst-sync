@@ -20,6 +20,11 @@ DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9
 MAX_HISTORY = 30
 MAX_WB_MULTI_IPS = 16
 
+# WB target speaks either the original atom gateway API or the renamed WispBoo one;
+# only the route prefix differs, payload shape is identical.
+DEFAULT_WB_API_PREFIX = "/api/v1/atom"
+WB_API_PREFIX_PRESETS = {"atom": "/api/v1/atom", "wispboo": "/api/v1/wispboo"}
+
 
 def env_bool(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)
@@ -53,6 +58,24 @@ def read_env_secret(value_env: str, file_env: str) -> str:
 
 def normalize_domain(value: Any) -> str:
     return str(value or "").strip().rstrip(".").lower()
+
+
+def normalize_api_prefix(value: Any) -> str:
+    """Normalize the WB API prefix: accept a preset name (atom/wispboo) or an explicit path."""
+    text = str(value or "").strip()
+    if not text:
+        return DEFAULT_WB_API_PREFIX
+    preset = WB_API_PREFIX_PRESETS.get(text.lower())
+    if preset:
+        return preset
+    if not text.startswith("/"):
+        raise ValueError(
+            f"API 前缀必须是以 / 开头的路径或 atom / wispboo 预设，收到：{text}"
+        )
+    text = "/" + text.strip("/")
+    if len(text) < 2 or any(ch.isspace() for ch in text) or ".." in text:
+        raise ValueError(f"API 前缀包含非法字符：{text}")
+    return text
 
 
 def url_origin_key(url: str) -> tuple[str, str, int]:
@@ -136,6 +159,7 @@ def default_config() -> dict[str, Any]:
             "wb": {
                 "enabled": False,
                 "url": "http://192.168.1.2",
+                "api_prefix": DEFAULT_WB_API_PREFIX,  # atom | wispboo | /api/v1/...
                 "auth_mode": "bearer",  # none | bearer | login
                 "bearer_key": "",
                 "username": "",
@@ -235,6 +259,9 @@ def seed_config_from_env() -> dict[str, Any]:
             cfg["targets"]["wb"]["auth_mode"] = auth_mode
     cfg["targets"]["wb"]["enabled"] = env_bool("WB_ENABLED", default=bool(wb_url))
     cfg["targets"]["wb"]["api_timeout"] = max(5, env_int("WB_API_TIMEOUT", 15))
+    api_prefix_env = os.getenv("WB_API_PREFIX", "").strip()
+    if api_prefix_env:
+        cfg["targets"]["wb"]["api_prefix"] = normalize_api_prefix(api_prefix_env)
 
     # CFST settings
     stack = os.getenv("IP_STACK", "").strip().lower()
@@ -470,6 +497,9 @@ class Store:
                         cur["url"] = url
                 new_origin = url_origin_key(cur.get("url", ""))
                 origin_changed = new_origin != old_origin
+
+                if "api_prefix" in payload:
+                    cur["api_prefix"] = normalize_api_prefix(payload["api_prefix"])
 
                 if "auth_mode" in payload:
                     mode = str(payload["auth_mode"]).strip().lower()

@@ -1,16 +1,18 @@
 # CFST Sync
 
-轻量级 **CloudflareST** 优选与多网关自动同步控制台，一次测速同时推送至 **Match-Router (MR)** 与 **WispBoo (WB)**，内置零依赖自包含 WebUI（纯 Python 标准库，无 Node/数据库/外部 CDN 依赖，轻松运行在 128 MB 内存容器内）。
+轻量级 **CloudflareST** 优选与多网关自动同步控制台，一次测速同时推送至 **Match-Router (MR)** 与 **WB 网关（atom / WispBoo）**，内置零依赖自包含 WebUI（纯 Python 标准库，无 Node/数据库/外部 CDN 依赖，轻松运行在 128 MB 内存容器内）。
+
+> 本仓库 fork 自 [yyhoworks/cfst-sync](https://github.com/yyhoworks/cfst-sync)，主要差异：WB 目标的 API 前缀可配置，默认走原版 atom 网关 `/api/v1/atom`（上游最新版已硬编码为 `/api/v1/wispboo`，无法直接对接 atom）。
 
 ## 核心特性
 
 - **单次测速、双目标分发**
   - 调用官方 [XIU2/CloudflareSpeedTest](https://github.com/XIU2/CloudflareSpeedTest) 优选 IP（支持 `IPv4` / `IPv6` / `双栈`），结果同步下发到已启用的 Match-Router 与 WispBoo。
   - 双目标完全解耦：可按需单独启用其中任意一个，单个目标失败不影响另一个，各自独立校验与回滚。
-- **WispBoo 规则保护（Read-Modify-Write）**
-  - 对接 WispBoo `/api/v1/atom/rewrite`（支持 **免鉴权** / **Bearer Key (`atom_auth.json`)** / **账号密码 Cookie 登录**）。
+- **WB 网关规则保护（Read-Modify-Write）**
+  - 对接 WB 网关的 rewrite 接口：默认 `atom` 前缀 `/api/v1/atom/rewrite`，WispBoo 用 `/api/v1/wispboo/rewrite`（WebUI 或 `WB_API_PREFIX` 可改）。支持 **免鉴权** / **Bearer Key (`atom_auth.json`)** / **账号密码 Cookie 登录**。
   - 严格保留所有非目标规则（如 `domain:` 内网泛解析、`keyword:`、`regexp:` 及其他手工重写）的**内容与顺序**，仅替换或追加清单内域名的 `full:<domain> ip1,ip2,...` 行。
-  - 原子写入后自动触发 WispBoo 全局 DNS 缓存清理，无需重启代理内核、不断流。
+  - 原子写入后自动触发网关全局 DNS 缓存清理，无需重启代理内核、不断流。
 - **Match-Router 完整闭环**
   - 对接 `/api/v1/dns/hosts`、`/api/v1/dns/cache`、`/api/v1/proxy/service/reload` 与 `/api/v1/proxy/service/status`。
   - 支持写前记录意图、重载期间暂态 503 自动重试、回读一致性校验与失败逐项对账回滚。
@@ -53,7 +55,8 @@ docker compose up -d
 | `UI_PASSWORD` | 空（免密） | 可选初始 WebUI 访问密码 |
 | `UI_COOKIE_SECURE` | `0` | 设为 `1` 强制会话 Cookie 附带 `Secure`（HTTPS 反代时推荐） |
 | `MR_ENABLED` / `MR_URL` / `MR_TOKEN` | `0` / - / - | Match-Router 开关、地址与 admin 令牌 |
-| `WB_ENABLED` / `WB_URL` / `WB_AUTH_MODE` | `0` / - / `bearer` | WispBoo 开关、地址与认证模式（`none` / `bearer` / `login`） |
+| `WB_ENABLED` / `WB_URL` / `WB_AUTH_MODE` | `0` / - / `bearer` | WB 网关开关、地址与认证模式（`none` / `bearer` / `login`） |
+| `WB_API_PREFIX` | `/api/v1/atom` | WB 网关 API 前缀：`atom` / `wispboo` 预设名，或显式路径（如 `/api/v1/wispboo`） |
 | `WB_BEARER_KEY` / `WB_USERNAME` / `WB_PASSWORD` | 空 | WispBoo `atom_auth.json` 的 `key` 或登录账密 |
 | `TARGET_DOMAINS` / `MR_ONLY_DOMAINS` / `WB_ONLY_DOMAINS` | 空 | 逗号分隔的初始目标域名清单（自动过滤通配符） |
 | `IP_STACK` | `v4` | 测速协议栈：`v4` / `v6` / `dual` |

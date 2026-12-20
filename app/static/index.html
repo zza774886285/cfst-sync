@@ -709,7 +709,7 @@
           <div class="card-head">
             <div>
               <h2 class="card-title">WispBoo (WB)</h2>
-              <p class="card-desc">通过 /api/v1/wispboo/rewrite 原子更新多 IP 规则并自动清缓存</p>
+              <p class="card-desc">通过网关的 rewrite 接口原子更新多 IP 规则并自动清缓存（支持 atom 与 WispBoo 两种前缀）</p>
             </div>
             <label class="switch">
               <input type="checkbox" id="cfgWbEnabled" />
@@ -721,6 +721,10 @@
             <div class="field full">
               <label>WispBoo 地址 (WB_URL)</label>
               <input class="input mono" id="cfgWbUrl" placeholder="http://192.168.1.2" />
+            </div>
+            <div class="field full">
+              <label>API 前缀 <span class="help">atom 网关填 /api/v1/atom（默认），WispBoo 填 /api/v1/wispboo</span></label>
+              <input class="input mono" id="cfgWbApiPrefix" placeholder="/api/v1/atom" />
             </div>
             <div class="field full">
               <label>认证方式</label>
@@ -1246,6 +1250,7 @@
       const wb = app.config.targets.wb;
       $('#cfgWbEnabled').checked = Boolean(wb.enabled);
       $('#cfgWbUrl').value = wb.url || '';
+      $('#cfgWbApiPrefix').value = wb.api_prefix || '/api/v1/atom';
       setWbAuthUI(wb.auth_mode || 'bearer');
       $('#cfgWbKey').value = '';
       $('#cfgWbKey').placeholder = wb.has_bearer_key ? `已保存：${wb.bearer_key_masked}（留空保持不变）` : '填入 webinfo/atom_auth.json 的 key';
@@ -1501,6 +1506,7 @@
         } else if (fromForm && kind === 'wb') {
           payload = {
             url: $('#cfgWbUrl').value.trim(),
+            api_prefix: $('#cfgWbApiPrefix').value.trim() || '/api/v1/atom',
             auth_mode: app.wbAuthMode,
             bearer_key: $('#cfgWbKey').value.trim(),
             username: $('#cfgWbUser').value.trim(),
@@ -1665,6 +1671,7 @@
           body: JSON.stringify({
             enabled: $('#cfgWbEnabled').checked,
             url: $('#cfgWbUrl').value.trim(),
+            api_prefix: $('#cfgWbApiPrefix').value.trim() || '/api/v1/atom',
             auth_mode: app.wbAuthMode,
             bearer_key: $('#cfgWbKey').value.trim(),
             username: $('#cfgWbUser').value.trim(),

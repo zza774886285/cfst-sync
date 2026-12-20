@@ -15,7 +15,12 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from app.cfst_runner import parse_result_csv
-from app.config_store import Store, clean_domains, seed_config_from_env
+from app.config_store import (
+    Store,
+    clean_domains,
+    normalize_api_prefix,
+    seed_config_from_env,
+)
 from app.engine import SyncEngine
 from app.targets.mr import MrApiError, MrClient
 from app.targets.wb import WbApiError, WbClient, inspect_entries, merge_rewrite_entries
@@ -149,6 +154,35 @@ class TestWbMergeRules(unittest.TestCase):
             merge_rewrite_entries(existing, ["cdn.example.com"], too_many)
 
 
+class TestWbApiPrefix(unittest.TestCase):
+    def test_preset_custom_and_invalid_prefix(self) -> None:
+        self.assertEqual(normalize_api_prefix(""), "/api/v1/atom")
+        self.assertEqual(normalize_api_prefix(None), "/api/v1/atom")
+        self.assertEqual(normalize_api_prefix("atom"), "/api/v1/atom")
+        self.assertEqual(normalize_api_prefix("WispBoo"), "/api/v1/wispboo")
+        self.assertEqual(normalize_api_prefix("/api/v1/x/"), "/api/v1/x")
+        with self.assertRaises(ValueError):
+            normalize_api_prefix("no-leading-slash")
+        with self.assertRaises(ValueError):
+            normalize_api_prefix("/api/../etc")
+
+        self.assertEqual(WbClient({"url": "http://127.0.0.1:1"}).api_prefix, "/api/v1/atom")
+        self.assertEqual(
+            WbClient({"url": "http://127.0.0.1:1", "api_prefix": "wispboo"}).api_prefix,
+            "/api/v1/wispboo",
+        )
+        with self.assertRaises(WbApiError):
+            WbClient({"url": "http://127.0.0.1:1", "api_prefix": "bad prefix"})
+
+    def test_store_persists_api_prefix_and_defaults_existing_config(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            store = Store(td)
+            self.assertEqual(store.get_config()["targets"]["wb"]["api_prefix"], "/api/v1/atom")
+            store.update_target("wb", {"api_prefix": "wispboo"})
+            self.assertEqual(store.get_config()["targets"]["wb"]["api_prefix"], "/api/v1/wispboo")
+            self.assertEqual(store.get_public_config()["targets"]["wb"]["api_prefix"], "/api/v1/wispboo")
+
+
 class TestMockTargetsAndRollback(unittest.TestCase):
     def test_wb_bearer_login_protected_order_check_and_rollback(self) -> None:
         state = {
@@ -159,6 +193,7 @@ class TestMockTargetsAndRollback(unittest.TestCase):
             ],
             "corrupt_after_put": False,
             "corrupt_next_read": False,
+            "seen_paths": [],
         }
 
         class MockWb(BaseHTTPRequestHandler):
@@ -183,14 +218,16 @@ class TestMockTargetsAndRollback(unittest.TestCase):
                 self.wfile.write(data)
 
             def do_POST(self):
+                state["seen_paths"].append(self.path)
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length).decode("utf-8"))
-                if self.path == "/api/v1/wispboo/auth/login" and body.get("username") == "admin" and body.get("password") == "pass":
+                if self.path.endswith("/auth/login") and body.get("username") == "admin" and body.get("password") == "pass":
                     self._reply(200, {"authenticated": True}, {"Set-Cookie": "atom_session=sess123; Path=/; HttpOnly"})
                 else:
                     self._reply(401, {"error": "bad credentials"})
 
             def do_GET(self):
+                state["seen_paths"].append(self.path)
                 if not self._authed():
                     self._reply(401, {"error": "unauthorized"})
                     return
@@ -212,6 +249,7 @@ class TestMockTargetsAndRollback(unittest.TestCase):
                 self._reply(200, {"entries": list(state["entries"])})
 
             def do_PUT(self):
+                state["seen_paths"].append(self.path)
                 if not self._authed():
                     self._reply(401, {"error": "unauthorized"})
                     return
@@ -245,6 +283,29 @@ class TestMockTargetsAndRollback(unittest.TestCase):
             with self.assertRaises(WbApiError):
                 wb_bearer.sync(["a.example.com", "b.example.com"], ["198.51.100.8", "198.51.100.9"], lambda l, m: None)
             self.assertEqual(state["entries"], before_snapshot)
+
+            # Default prefix must target atom's route (/api/v1/atom), not wispboo's
+            self.assertTrue(state["seen_paths"])
+            self.assertTrue(
+                all(p.startswith("/api/v1/atom/") for p in state["seen_paths"]),
+                state["seen_paths"],
+            )
+
+            # Explicit wispboo prefix switches the route without touching payload shape
+            state["seen_paths"].clear()
+            wb_wispboo = WbClient(
+                {
+                    "url": f"http://127.0.0.1:{port}",
+                    "auth_mode": "bearer",
+                    "bearer_key": "valid-key",
+                    "api_prefix": "wispboo",
+                }
+            )
+            self.assertTrue(wb_wispboo.test_connection(["a.example.com"])["ok"])
+            self.assertTrue(
+                all(p.startswith("/api/v1/wispboo/") for p in state["seen_paths"]),
+                state["seen_paths"],
+            )
         finally:
             srv.shutdown()
             srv.server_close()

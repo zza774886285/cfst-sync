@@ -1,5 +1,13 @@
 # Changelog
 
+## [v2.0.1-fork.1] - 2026-12-20
+### Added
+- WB 目标的 API 前缀可配置（`targets.wb.api_prefix` / 环境变量 `WB_API_PREFIX`）：支持 `atom`、`wispboo` 两个预设名或任意显式路径，默认 `/api/v1/atom`；WebUI 的 WB 卡片新增「API 前缀」输入框。
+- 单元测试覆盖前缀归一化、非法前缀拒绝、配置持久化，以及 mock 服务端断言实际请求路径前缀（默认 atom / 切到 wispboo）。
+
+### Changed
+- WB 适配器不再硬编码 `/api/v1/wispboo`，login / rewrite 路由与错误文案统一由前缀拼接；已有 `config.json` 会由默认值合并自动补上 `api_prefix`。
+
 ## [v2.0.0] - 2026-12-04
 
 ### Added
