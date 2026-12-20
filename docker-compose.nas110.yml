@@ -28,8 +28,9 @@ services:
       - WB_URL=http://10.1.1.141
       - WB_API_PREFIX=/api/v1/atom
       - WB_AUTH_MODE=none
-      # ---- 优选参数（域名留空，启动后在 WebUI 里加）----
-      - TARGET_DOMAINS=
+      # ---- 优选目标（只列 Cloudflare 后面、且你希望直连更快的域名；
+      #      atom rewrite 是精确匹配，www 子域要单独列）----
+      - TARGET_DOMAINS=hhanclub.net,agsvpt.com,www.agsvpt.com,sportscult.org,www.sportscult.org,hdsky.me,www.hdsky.me
       - IP_STACK=v4
       - TOP_N=3
       - MIN_IPS=2
