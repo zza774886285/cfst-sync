@@ -30,7 +30,7 @@ services:
       - WB_AUTH_MODE=none
       # ---- 优选目标（只列 Cloudflare 后面、且你希望直连更快的域名；
       #      atom rewrite 是精确匹配，www 子域要单独列）----
-      - TARGET_DOMAINS=hhanclub.net,agsvpt.com,www.agsvpt.com,sportscult.org,www.sportscult.org,hdsky.me,www.hdsky.me
+      - TARGET_DOMAINS=hhanclub.net,agsvpt.com,www.agsvpt.com,sportscult.org,www.sportscult.org,hdsky.me,www.hdsky.me,pt.btschool.club,www.uhddolby.com
       - IP_STACK=v4
       - TOP_N=3
       - MIN_IPS=2
